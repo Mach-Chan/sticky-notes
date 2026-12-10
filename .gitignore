@@ -1,0 +1,5 @@
+.build/
+便利贴.app/
+.DS_Store
+.claude/settings.local.json
+.claude/hooks/
