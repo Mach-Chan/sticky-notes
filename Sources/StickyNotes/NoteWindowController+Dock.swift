@@ -106,7 +106,7 @@ extension NoteWindowController {
         view.image = snapshotImage()
         view.edge = dockEdge
         view.fullFrame = window?.frame ?? .zero
-        view.accent = accent
+        view.family = Palette.family(of: backgroundColor)
         view.title = Checklist.title(of: plainText)
         view.sheetCount = sheetCount
     }

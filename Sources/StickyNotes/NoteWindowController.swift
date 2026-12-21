@@ -608,7 +608,7 @@ final class NoteWindowController: NSWindowController, NSWindowDelegate, NSTextVi
         accent = Palette.accent(for: backgroundColor)
         (textView?.layoutManager as? ChecklistLayoutManager)?.fill = accent
         glassTint?.accent = accent
-        shutterView?.accent = accent
+        shutterView?.family = Palette.family(of: backgroundColor)
         updateOpenCount()
         textView?.needsDisplay = true
         window?.invalidateShadow()

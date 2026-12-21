@@ -358,14 +358,16 @@ final class CornerGrabView: NSView {
 /// Roller-shutter stand-in shown while a note is docked at a screen edge.
 /// Draws a snapshot of the note pinned to the side AWAY from the edge, so
 /// shrinking the window toward the edge rolls the sheet into it like a
-/// shutter door; what remains is a capsule a few points off the edge with
-/// the note's colour dot, the top sheet's title and the stack's size.
+/// shutter door; what remains is the note's edge of paper flush with the
+/// screen edge (`PaperEdge`): the top sheet's title in the note's colour,
+/// the stack's other sheets showing underneath, and the stack's size.
 /// Hovering rolls it back out.
 final class ShutterView: NSView {
     weak var controller: NoteWindowController?
     var image: NSImage? { didSet { needsDisplay = true } }
     var edge: DockEdge = .top { didSet { needsDisplay = true } }
-    var accent: NSColor = .systemBlue { didSet { needsDisplay = true } }
+    /// The note's colour family: the paper's tint and the title's ink.
+    var family: ColorFamily = .neutral { didSet { needsDisplay = true } }
     /// The full (docked) frame of the note, in screen coordinates: the
     /// snapshot keeps its place along the edge while the strip shrinks.
     var fullFrame: NSRect = .zero
@@ -374,10 +376,8 @@ final class ShutterView: NSView {
     var sheetCount = 1 { didSet { needsDisplay = true } }
 
     private var thickness: CGFloat { Look.stripThickness }
-    /// Air between the screen edge and the capsule.
-    static let gap: CGFloat = 4
-    static let titleFont = NSFont.systemFont(ofSize: 11.5, weight: .medium)
-    static let countFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let countFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
 
     /// The resting strip inside the current bounds: against the far side.
     var railRect: NSRect {
@@ -393,7 +393,7 @@ final class ShutterView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // Snapshot pinned to the far side: as that side moves toward the
         // edge, the sheet slides into the edge and vanishes. Once rolled
-        // up, only the capsule shows.
+        // up, only the edge of paper shows.
         let depth = edge.runsHorizontally ? bounds.height : bounds.width
         if let image, depth > thickness + 0.5 {
             let here = window?.frame ?? .zero
@@ -407,93 +407,118 @@ final class ShutterView: NSView {
             if fullFrame == .zero { origin = edge.runsHorizontally ? NSPoint(x: 0, y: origin.y) : NSPoint(x: origin.x, y: 0) }
             image.draw(in: NSRect(origin: origin, size: image.size), from: .zero, operation: .sourceOver, fraction: 1)
         }
-        drawCapsule()
+        drawPaper()
     }
 
     private var name: String { title.isEmpty ? "便签" : title }
 
-    /// A pill a few points off the edge: colour dot, title, sheet count.
-    private func drawCapsule() {
-        var pill = railRect
-        let gap = Self.gap
-        switch edge {
-        case .top: pill.size.height -= gap
-        case .bottom: pill.origin.y += gap; pill.size.height -= gap
-        case .left: pill.origin.x += gap; pill.size.width -= gap
-        case .right: pill.size.width -= gap
+    /// The note's edge of paper (`PaperEdge`): the stack's sheets under
+    /// the top one first, then the top sheet with the title in the
+    /// family's title ink and, for a stack, how many sheets.
+    private func drawPaper() {
+        let rail = railRect
+        guard rail.width > 2, rail.height > 2 else { return }
+        let sheets = PaperEdge.sheets(in: rail, edge: edge, sheetCount: sheetCount)
+        for (i, sheet) in sheets.enumerated() {
+            let depth = sheets.count - 1 - i
+            guard sheet.width > 1, sheet.height > 1 else { continue }
+            PaperEdge.paper(family, depth: depth).nsColor.setFill()
+            Self.path(PaperEdge.outline(of: sheet, edge: edge), closed: true).fill()
+            // The hairline on the three sides that show, just inside them.
+            let line = sheet.insetBy(dx: CGFloat(SheetEdge.inset), dy: CGFloat(SheetEdge.inset))
+            let edgeLine = Self.path(PaperEdge.outline(of: line, edge: edge,
+                                                       radius: PaperEdge.radius - CGFloat(SheetEdge.inset)), closed: false)
+            edgeLine.lineWidth = CGFloat(SheetEdge.width)
+            Look.edgeInk.setStroke()
+            edgeLine.stroke()
         }
-        pill = pill.insetBy(dx: 1, dy: 1)
-        guard pill.width > 2, pill.height > 2 else { return }
-        let r = min(pill.width, pill.height) / 2
-        let path = NSBezierPath(roundedRect: pill, xRadius: r, yRadius: r)
-        NSColor(white: 0.985, alpha: 0.97).setFill()
-        path.fill()
-        let edge = NSBezierPath(roundedRect: pill.insetBy(dx: CGFloat(SheetEdge.inset), dy: CGFloat(SheetEdge.inset)),
-                                xRadius: r - CGFloat(SheetEdge.inset), yRadius: r - CGFloat(SheetEdge.inset))
-        edge.lineWidth = CGFloat(SheetEdge.width)
-        Look.edgeInk.setStroke()
-        edge.stroke()
-        drawLabel(in: pill,
-                  attrs: [.font: Self.titleFont, .foregroundColor: Look.ink],
-                  countAttrs: [.font: Self.countFont, .foregroundColor: Look.iconTint],
-                  dot: accent, inset: 11)
+        drawLabel(in: PaperEdge.sheet(at: 0, in: rail, edge: edge))
     }
 
-    /// Title (and sheet count) centred along the strip — a row on top and
-    /// bottom strips, an upright column on side strips — after a colour dot.
-    private func drawLabel(in rect: NSRect, attrs: [NSAttributedString.Key: Any],
-                           countAttrs: [NSAttributedString.Key: Any], dot: NSColor, inset: CGFloat) {
-        let count = sheetCount > 1 ? "\(sheetCount)张" : ""
-        let dotSide: CGFloat = 6, dotGap: CGFloat = 6
-        let lead = dotSide + dotGap
+    /// A sheet's outline from `PaperEdge.outline`: closed to fill it, open
+    /// (the edge side left out) to stroke its hairline.
+    private static func path(_ corners: [(point: CGPoint, radius: CGFloat)], closed: Bool) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.move(to: corners[0].point)
+        for i in 1..<corners.count {
+            let next = corners[(i + 1) % corners.count].point
+            if corners[i].radius > 0, i < corners.count - 1 {
+                path.appendArc(from: corners[i].point, to: next, radius: corners[i].radius)
+            } else {
+                path.line(to: corners[i].point)
+            }
+        }
+        if closed { path.close() }
+        return path
+    }
+
+    private var titleAttrs: [NSAttributedString.Key: Any] {
+        [.font: Self.titleFont, .foregroundColor: family.titleInk.nsColor]
+    }
+
+    private var countAttrs: [NSAttributedString.Key: Any] {
+        [.font: Self.countFont, .foregroundColor: family.titleInk.nsColor.withAlphaComponent(CGFloat(PaperEdge.countOpacity))]
+    }
+
+    /// Title (and sheet count) centred along the sheet — a row on top and
+    /// bottom strips, an upright column on side strips — cut short with "…"
+    /// when the strip is too short for it.
+    private func drawLabel(in rect: NSRect) {
+        let count = sheetCount > 1 ? "\(sheetCount)" : ""
+        let pad = PaperEdge.padding, gap = PaperEdge.countGap
         if edge.runsHorizontally {
-            let text = NSMutableAttributedString(string: name, attributes: attrs)
-            if !count.isEmpty { text.append(NSAttributedString(string: " · \(sheetCount) 张", attributes: countAttrs)) }
-            let available = rect.width - inset * 2 - lead
+            let countText = NSAttributedString(string: count, attributes: countAttrs)
+            let countWidth = count.isEmpty ? 0 : ceil(countText.size().width)
+            let available = max(0, rect.width - pad * 2 - (count.isEmpty ? 0 : countWidth + gap))
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
-            text.addAttribute(.paragraphStyle, value: para, range: NSRange(location: 0, length: text.length))
+            var attrs = titleAttrs
+            attrs[.paragraphStyle] = para
+            let text = NSAttributedString(string: name, attributes: attrs)
             let size = text.size()
-            let w = min(size.width, available)
-            let x = rect.midX - (w + lead) / 2
-            dot.setFill()
-            NSBezierPath(ovalIn: NSRect(x: x, y: rect.midY - dotSide / 2, width: dotSide, height: dotSide)).fill()
-            text.draw(with: NSRect(x: x + lead, y: rect.midY - size.height / 2 + 1, width: w + 1, height: size.height),
+            let w = min(ceil(size.width), available)
+            let total = w + (count.isEmpty ? 0 : gap + countWidth)
+            let x = rect.midX - total / 2
+            let y = rect.midY - size.height / 2
+            text.draw(with: NSRect(x: x, y: y, width: w, height: size.height),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        } else {
-            let countLength = count.isEmpty ? 0 : VerticalText.columnLength(count, countAttrs) + 4
-            let available = rect.height - inset * 2 - lead - countLength
-            let nameLength = min(VerticalText.columnLength(name, attrs), available)
-            var top = rect.midY + (lead + nameLength + countLength) / 2
-            dot.setFill()
-            NSBezierPath(ovalIn: NSRect(x: rect.midX - dotSide / 2, y: top - dotSide, width: dotSide, height: dotSide)).fill()
-            top -= lead
-            VerticalText.draw(name, attributes: attrs,
-                              centeredIn: NSRect(x: rect.minX, y: top - nameLength, width: rect.width, height: nameLength))
-            top -= nameLength + 4
             if !count.isEmpty {
-                let len = countLength - 4
-                VerticalText.draw(count, attributes: countAttrs,
-                                  centeredIn: NSRect(x: rect.minX, y: top - len, width: rect.width, height: len))
+                let cs = countText.size()
+                countText.draw(at: NSPoint(x: x + w + gap, y: rect.midY - cs.height / 2))
+            }
+        } else {
+            // The count stands upright under the title, not turned sideways.
+            let countText = NSAttributedString(string: count, attributes: countAttrs)
+            let countLength = count.isEmpty ? 0 : Self.uprightCountLength
+            let available = max(0, rect.height - pad * 2 - (count.isEmpty ? 0 : countLength + gap))
+            let nameLength = min(VerticalText.columnLength(name, titleAttrs), available)
+            var top = rect.midY + (nameLength + (count.isEmpty ? 0 : gap + countLength)) / 2
+            VerticalText.draw(name, attributes: titleAttrs,
+                              centeredIn: NSRect(x: rect.minX, y: top - nameLength, width: rect.width, height: nameLength))
+            top -= nameLength + gap
+            if !count.isEmpty {
+                let cs = countText.size()
+                countText.draw(at: NSPoint(x: rect.midX - cs.width / 2, y: top - countLength / 2 - cs.height / 2))
             }
         }
     }
 
-    /// How long the capsule should be to hold its label.
+    /// How long the strip should be to hold its label (`PaperEdge.length`).
     static func preferredLength(title: String, count: Int, edge: DockEdge) -> CGFloat {
         let name = title.isEmpty ? "便签" : title
         let attrs: [NSAttributedString.Key: Any] = [.font: titleFont]
         let countAttrs: [NSAttributedString.Key: Any] = [.font: countFont]
-        let length: CGFloat
+        let number = "\(count)"
         if edge.runsHorizontally {
-            length = NSAttributedString(string: name, attributes: attrs).size().width
-                + (count > 1 ? NSAttributedString(string: " · \(count) 张", attributes: countAttrs).size().width : 0)
-        } else {
-            length = VerticalText.columnLength(name, attrs)
-                + (count > 1 ? VerticalText.columnLength("\(count)张", countAttrs) + 4 : 0)
+            return PaperEdge.length(title: ceil(NSAttributedString(string: name, attributes: attrs).size().width),
+                                    count: count > 1 ? ceil(NSAttributedString(string: number, attributes: countAttrs).size().width) : nil)
         }
-        return max(72, ceil(length + 44))
+        return PaperEdge.length(title: VerticalText.columnLength(name, attrs),
+                                count: count > 1 ? uprightCountLength : nil)
     }
+
+    /// How much of a side strip the upright count takes: one line.
+    private static var uprightCountLength: CGFloat { countFont.pointSize + 1 }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

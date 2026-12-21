@@ -2,7 +2,7 @@ import AppKit
 import StickyNotesCore
 
 /// How notes are drawn: a frosted sheet over whatever lies behind it, the
-/// note's colour as an accent (title, checkboxes, strip dot), system type,
+/// note's colour as an accent (title, checkboxes, docked strip), system type,
 /// and controls that appear only while the pointer is over the note.
 ///
 /// Drawing only: stored background colours, fonts and inks are never
@@ -10,8 +10,9 @@ import StickyNotesCore
 enum Look {
     static let headerHeight: CGFloat = 22
     static let textInset = NSSize(width: 14, height: 2)
-    /// A docked note rolls into a capsule this far from the screen edge.
-    static let stripThickness: CGFloat = 26
+    /// How deep a docked note's strip is: its edge of paper and the
+    /// stack's sheets under it (`PaperEdge`).
+    static let stripThickness: CGFloat = PaperEdge.thickness
     /// White laid over the frosted material. High enough that text stays
     /// clear over busy windows, photos and dark wallpapers; what lies behind
     /// still shows through as soft colour.

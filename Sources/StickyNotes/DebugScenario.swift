@@ -218,6 +218,7 @@ enum Scenario {
         if name == "pictures" { pictures(); return }
         if name == "preset-pictures" { presetPictures(); return }
         if name == "edges" { edges(); return }
+        if name == "paper-edge" { paperEdge(); return }
         if name == "picture-strength" { pictureStrength(); return }
         if name == "resize-grip" { resizeGrip(); return }
         if name == "control-contrast" { controlContrast(); return }
@@ -604,6 +605,59 @@ enum Scenario {
         run(steps)
     }
 
+    // MARK: - Docked strips
+
+    /// Draws docked strips offscreen into PNGs (no window): every edge,
+    /// one sheet and a stack, a long title, every colour family, over a
+    /// light and a dark backdrop. Writes into STICKYNOTES_SHOTS (or the
+    /// current directory).
+    static func paperEdge() {
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["STICKYNOTES_SHOTS"]
+                      ?? FileManager.default.currentDirectoryPath)
+        let backdrops: [(String, NSColor)] = [("light", NSColor(srgbRed: 0.965, green: 0.965, blue: 0.97, alpha: 1)),
+                                              ("dark", NSColor(srgbRed: 0.17, green: 0.17, blue: 0.19, alpha: 1))]
+        let cases: [(String, String, Int)] = [("one", "规划需求", 1), ("stack", "规划需求", 4), ("two", "Plan Q3", 2),
+                                              ("long", "这是一个非常非常长的便签标题，需要截断才能放下", 3)]
+        for family in ColorFamily.allCases {
+            for (backdrop, colour) in backdrops {
+                for edge in DockEdge.allCases {
+                    for (label, title, count) in cases {
+                        var length = ShutterView.preferredLength(title: title, count: count, edge: edge)
+                        length = min(length, 220)   // a note 220 pt long: the strip never outgrows it
+                        let size = edge.runsHorizontally ? NSSize(width: length, height: Look.stripThickness)
+                                                         : NSSize(width: Look.stripThickness, height: length)
+                        let view = ShutterView(frame: NSRect(origin: .zero, size: size))
+                        view.edge = edge
+                        view.family = family
+                        view.title = title
+                        view.sheetCount = count
+                        let margin: CGFloat = 6
+                        let canvas = NSSize(width: size.width + margin * 2, height: size.height + margin * 2)
+                        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(canvas.width * 2),
+                                                         pixelsHigh: Int(canvas.height * 2), bitsPerSample: 8,
+                                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+                        rep.size = canvas
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                        colour.setFill()
+                        NSRect(origin: .zero, size: canvas).fill()
+                        let t = NSAffineTransform()
+                        t.translateX(by: margin, yBy: margin)
+                        t.concat()
+                        view.draw(view.bounds)
+                        NSGraphicsContext.restoreGraphicsState()
+                        let name = "strip-\(family.rawValue)-\(backdrop)-\(edge.rawValue)-\(label).png"
+                        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name))
+                        out("SHOT \(name) \(Int(size.width))x\(Int(size.height))")
+                    }
+                }
+            }
+        }
+        out("DONE")
+        NSApp.terminate(nil)
+    }
+
     // MARK: - Edges
 
     static func edges() {
@@ -617,10 +671,10 @@ enum Scenario {
 
     /// One row of a view drawn at 2x, laid over an opaque grey: luminance
     /// of each pixel from the left edge (`fromLeft`) or the bottom.
-    static func edgeProfile(of view: NSView, at offset: CGFloat, fromLeft: Bool, over grey: Double = 0.5) -> [Double] {
+    static func edgeProfile(of view: NSView, at offset: CGFloat, fromLeft: Bool, over grey: Double = 0.5,
+                            pixels n: Int = 12) -> [Double] {
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
         view.cacheDisplay(in: view.bounds, to: rep)
-        let n = 12
         return (0..<n).compactMap { i in
             let x = fromLeft ? i : Int(offset * 2)
             let y = fromLeft ? rep.pixelsHigh - 1 - Int(offset * 2) : rep.pixelsHigh - 1 - i
@@ -661,14 +715,23 @@ enum Scenario {
                 check("edge-\(label)-\(side)", ok, detail)
             }
         }
-        // Docked strip: the capsule's lower side (top edge strip).
+        // Docked strip (top edge): one sheet leaves the room for the sheets
+        // underneath empty, then its own side is one hairline; a stack
+        // fills that room with the sheets underneath.
         let strip = ShutterView(frame: NSRect(x: 0, y: 0, width: 200, height: Look.stripThickness))
         strip.edge = .top
         strip.title = "测"
-        let p = edgeProfile(of: strip, at: 24, fromLeft: false, over: 0.5)
-        let pill = Array(p.dropFirst(2))   // the capsule starts 1 pt up
-        let ok = pill.count == 10 && pill[0] < pill[9] - 0.02 && pill[1...].allSatisfy { abs($0 - pill[9]) < 0.004 }
-        check("edge-strip", ok, p.map { String(format: "%.3f", $0) }.joined(separator: " "))
+        let room = Int(PaperEdge.step * CGFloat(PaperEdge.maxUnder) * 2)   // pixels at 2x
+        let p = edgeProfile(of: strip, at: 24, fromLeft: false, over: 0.5, pixels: room + 12)
+        let grey = RGBA(r: 0.5, g: 0.5, b: 0.5, a: 1).luminance
+        let empty = p.prefix(room).allSatisfy { abs($0 - grey) < 0.004 }
+        let sheet = Array(p.dropFirst(room))
+        let (ok, _) = edgeIsOneHairline(sheet)
+        check("edge-strip", empty && ok, p.map { String(format: "%.3f", $0) }.joined(separator: " "))
+        strip.sheetCount = 4
+        let stacked = edgeProfile(of: strip, at: 24, fromLeft: false, over: 0.5, pixels: room + 12)
+        check("edge-strip-stack", stacked.first.map { abs($0 - grey) > 0.02 } == true,
+              stacked.map { String(format: "%.3f", $0) }.joined(separator: " "))
         // The window server casts the shadow of notes and strips; the flap
         // overlay casts none of its own.
         for c in notes {

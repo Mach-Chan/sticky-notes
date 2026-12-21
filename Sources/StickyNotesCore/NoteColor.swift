@@ -2,7 +2,7 @@ import Foundation
 
 /// How a note's stored background colour shows: every colour belongs to one
 /// of seven families (by hue; near-greys are neutral), and a family is shown
-/// through a clear accent (checkboxes, strip dot) and a darker title ink.
+/// through a clear accent (checkboxes, the docked strip's paper) and a darker title ink.
 /// The stored colour itself is never rewritten.
 public enum ColorFamily: String, CaseIterable, Sendable {
     case neutral, yellow, coral, rose, green, blue, violet
